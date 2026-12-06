@@ -161,6 +161,12 @@ export class Llm {
     if (status === 404) {
       return new ConfigError(`${spec} was not found (HTTP 404). Check the model name for this provider.`)
     }
+    // Seen live: Anthropic answers an empty account with HTTP 400 "credit balance is too low",
+    // which otherwise surfaced as one error per candidate. OpenAI uses 429 insufficient_quota.
+    const text = `${apiError?.message ?? ""} ${apiError?.responseBody ?? ""}`
+    if (apiError && /credit balance|insufficient_quota|exceeded your current quota|billing/i.test(text)) {
+      return new ConfigError(`${spec}: the provider account is out of credit or quota (HTTP ${status}). Top it up or use another model.`)
+    }
     return null
   }
 

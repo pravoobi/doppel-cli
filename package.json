@@ -1,6 +1,6 @@
 {
   "name": "doppel-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Find hand-rolled UI components that duplicate your design system, with any LLM.",
   "license": "Apache-2.0",
   "author": "Venkata Praveen Velisetty",

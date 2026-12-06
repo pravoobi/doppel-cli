@@ -94,6 +94,21 @@ function isIgnored(lines: string[], line: number): boolean {
   return lines.slice(Math.max(0, line - 3), line - 1).some((l) => l.includes(IGNORE_MARKER))
 }
 
+/** Same file, same component, same element shape. Text, icons and handlers may differ. */
+function structuralSignature(c: ShortlistedCandidate, component: string): string {
+  const fp = c.fingerprint
+  return JSON.stringify([
+    c.file,
+    component,
+    fp.rootTag,
+    [...fp.classTokens].sort(),
+    fp.childTags,
+    fp.depth,
+    fp.ariaRole,
+    fp.hasHandler,
+  ])
+}
+
 function surroundingSource(lines: string[], line: number, endLine: number): string {
   if (lines.length <= MAX_FULL_FILE_LINES) return lines.join("\n")
   const start = Math.max(0, line - 1 - CONTEXT_LINES)
@@ -137,13 +152,18 @@ export async function runDoppel(opts: RunOptions): Promise<Report> {
     const llm = opts.llm
     const concurrency = opts.concurrency ?? 4
 
-    const described = await describeComponents(llm, scan.dsIndex.components, {
-      concurrency,
-      cacheFile: opts.cacheDir ? path.join(opts.cacheDir, "ds-descriptions.json") : undefined,
-    })
+    // Triage only reads descriptions of components some candidate is shortlisted against. A real
+    // shadcn repo exports 150+ names (every Radix sub-part), and describing them all cost ~30x
+    // more cheap-tier calls than needed.
+    const needed = new Set(active.flatMap((c) => c.shortlist))
+    const described = await describeComponents(
+      llm,
+      scan.dsIndex.components.filter((c) => needed.has(c.name)),
+      { concurrency, cacheFile: opts.cacheDir ? path.join(opts.cacheDir, "ds-descriptions.json") : undefined }
+    )
     for (const c of described.components) componentsByName.set(c.name, c)
     progress(
-      `Described ${described.components.length} components (${described.cached} from cache` +
+      `Described ${described.components.length} shortlisted components (${described.cached} from cache` +
         `${described.failed.length ? `, ${described.failed.length} failed` : ""})`
     )
 
@@ -163,20 +183,44 @@ export async function runDoppel(opts: RunOptions): Promise<Report> {
     }
     progress(`Triage kept ${toAdjudicate.length} of ${active.length} candidates for review`)
 
-    await mapLimit(toAdjudicate, concurrency, async (c) => {
-      const f = byId.get(c.id)!
-      const component = componentsByName.get(f.component!)!
+    // Copy-pasted siblings are judged once. On a real repo, six identical feature tiles judged
+    // independently came back as a mix of DRIFT and INTENTIONAL_DEVIATION, which no reviewer
+    // would accept. Grouping stays within one file: the same markup can mean different things
+    // in a marketing page and in product UI.
+    const groups = new Map<string, ShortlistedCandidate[]>()
+    for (const c of toAdjudicate) {
+      const key = structuralSignature(c, byId.get(c.id)!.component!)
+      const group = groups.get(key)
+      if (group) group.push(c)
+      else groups.set(key, [c])
+    }
+    const grouped = toAdjudicate.length - groups.size
+    if (grouped > 0) progress(`${grouped} candidate(s) share markup with another in the same file; judging each pattern once`)
+
+    await mapLimit([...groups.values()], concurrency, async ([lead, ...copies]) => {
+      const leadFinding = byId.get(lead.id)!
+      const component = componentsByName.get(leadFinding.component!)!
+      const members = [leadFinding, ...copies.map((c) => byId.get(c.id)!)]
       try {
         const a = await adjudicateCandidate(llm, {
-          candidateSource: c.sourceText,
-          surroundingSource: surroundingSource(fileLines(linesCache, c.file), c.line, c.endLine),
+          candidateSource: lead.sourceText,
+          surroundingSource: surroundingSource(fileLines(linesCache, lead.file), lead.line, lead.endLine),
           component,
         })
-        f.adjudication = a
-        f.status = a.classification === "DRIFT" ? "drift" : a.classification === "INTENTIONAL_DEVIATION" ? "intentional" : "not-drift"
+        const status: Finding["status"] =
+          a.classification === "DRIFT" ? "drift" : a.classification === "INTENTIONAL_DEVIATION" ? "intentional" : "not-drift"
+        for (const m of members) {
+          m.adjudication = a
+          m.status = status
+          if (m !== leadFinding) m.sameAs = `${leadFinding.file}:${leadFinding.line}`
+        }
       } catch (err) {
-        f.status = "error"
-        f.error = (err as Error).message
+        // Setup problems (bad key, no credit) mean every remaining call will fail too: stop the run.
+        if (err instanceof ConfigError) throw err
+        for (const m of members) {
+          m.status = "error"
+          m.error = (err as Error).message
+        }
       }
     })
   }

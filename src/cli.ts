@@ -32,7 +32,7 @@ Scan options:
   --preset <name>           Built-in model set: anthropic | openai | nebius
   --since <git-ref>         Only scan .tsx files changed since the merge base with <git-ref>
   --format <list>           Comma-separated: json,md,sarif (default: all)
-  --out <dir>               Report directory (default: .doppel)
+  --out <dir>               Report directory, relative to the current directory (default: <path>/.doppel)
   --fail-on <level>         Exit 1 when findings reach a level: drift | candidate | none (default: none)
   --min-confidence <0-1>    Triage confidence needed before adjudication (default: 0.4)
   --concurrency <n>         Parallel model calls (default: 4)
@@ -142,7 +142,9 @@ async function scan(argv: string[]) {
     },
   }
   const formats = parseFormats(values.format)
-  const outDir = path.resolve(root, values.out ?? ".doppel")
+  // A typed --out is relative to where you run the command, like any other CLI path; the default
+  // lives next to the scanned code so CI can find it at <path>/.doppel.
+  const outDir = values.out ? path.resolve(values.out) : path.join(root, ".doppel")
   const llm = values["no-llm"] ? null : Llm.fromConfig(config)
   const onlyFiles = values.since ? changedFilesSince(root, values.since) : undefined
 

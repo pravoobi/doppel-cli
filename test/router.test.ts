@@ -69,6 +69,30 @@ describe("setup errors", () => {
   })
 })
 
+describe("out-of-credit accounts", () => {
+  it("stops with a setup error instead of failing call by call", async () => {
+    const { MockLanguageModelV4 } = await import("ai/test")
+    const { APICallError } = await import("ai")
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new APICallError({
+          message: "Your credit balance is too low to access the Anthropic API.",
+          url: "https://api.example",
+          requestBodyValues: {},
+          statusCode: 400,
+          isRetryable: false,
+        })
+      },
+    })
+    const llm = new Llm({ cheap: "anthropic:m", mid: "anthropic:m", strong: "anthropic:m" }, {}, { mid: model })
+    const err = await llm
+      .generate({ tier: "mid", stage: "adjudicate", prompt: "q", schema: Schema, schemaName: "A" })
+      .catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ConfigError)
+    expect((err as Error).message).toContain("out of credit or quota")
+  })
+})
+
 describe("model resolution", () => {
   it("splits provider on the first colon only", () => {
     expect(parseModelSpec("ollama:llama3.1:8b")).toEqual({ provider: "ollama", modelId: "llama3.1:8b" })

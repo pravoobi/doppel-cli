@@ -51,7 +51,9 @@ describe("runDoppel", () => {
     const report = await runDoppel({ root: FIXTURE_ROOT, llm })
     expect(report.mode).toBe("llm")
     expect(report.stats.drift).toBe(18)
-    expect(mid.prompts).toHaveLength(18)
+    // 17, not 18: the fixture's two copy-pasted form fields (settings/page.tsx:30 and :42) are judged once.
+    expect(mid.prompts).toHaveLength(17)
+    expect(report.findings.find((f) => f.file === "app/settings/page.tsx" && f.line === 42)?.sameAs).toBe("app/settings/page.tsx:30")
     const finding = report.findings.find((f) => f.status === "drift")!
     expect(finding.importPath).toMatch(/^@\/components\/ui\//)
     expect(finding.adjudication?.rationale).toBeTruthy()
@@ -68,6 +70,28 @@ describe("runDoppel", () => {
     const describeCalls = (l: Llm) => l.usage.filter((u) => u.stage === "describe").length
     expect(describeCalls(first.llm)).toBeGreaterThan(0)
     expect(describeCalls(second.llm)).toBe(0)
+  })
+
+  it("judges identical markup in one file once and gives every copy the same verdict", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "doppel-group-"))
+    fs.mkdirSync(path.join(root, "components/ui"), { recursive: true })
+    fs.writeFileSync(
+      path.join(root, "components/ui/card.tsx"),
+      "export function Card(props: { children?: unknown }) { return <div>{props.children as never}</div> }\n"
+    )
+    const tile = (title: string) =>
+      `      <div className="rounded-lg border p-6"><h3>${title}</h3><p>Body</p></div>`
+    fs.writeFileSync(
+      path.join(root, "page.tsx"),
+      ["export function Page() {", "  return (", "    <section>", tile("One"), tile("Two"), tile("Three"), "    </section>", "  )", "}", ""].join("\n")
+    )
+    const { llm, mid } = makeLlm()
+    const report = await runDoppel({ root, llm })
+    const tiles = report.findings.filter((f) => f.component === "Card")
+    expect(tiles).toHaveLength(3)
+    expect(mid.prompts).toHaveLength(1)
+    expect(new Set(tiles.map((f) => f.status))).toEqual(new Set(["drift"]))
+    expect(tiles.filter((f) => f.sameAs).map((f) => f.sameAs)).toEqual(["page.tsx:4", "page.tsx:4"])
   })
 
   it("skips candidates under a doppel-ignore comment without calling a model", async () => {

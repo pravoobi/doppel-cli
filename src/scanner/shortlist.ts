@@ -51,7 +51,26 @@ function isButtonShapedLink(fp: Fingerprint): boolean {
   )
 }
 
+/**
+ * A <button> with one of these roles is a different widget that happens to be built on a button
+ * element (a tab trigger, a radio option in a segmented control, a menu item). Seen on real repos:
+ * flagging `<button role="tab">` as "use the Button component" is wrong, not just debatable.
+ */
+const NON_BUTTON_WIDGET_ROLES = new Set([
+  "tab",
+  "radio",
+  "menuitem",
+  "menuitemradio",
+  "menuitemcheckbox",
+  "option",
+  "switch",
+  "checkbox",
+  "treeitem",
+  "gridcell",
+])
+
 function isButtonShaped(fp: Fingerprint): boolean {
+  if (fp.ariaRole && NON_BUTTON_WIDGET_ROLES.has(fp.ariaRole)) return false
   return (
     fp.rootTag === "button" ||
     fp.ariaRole === "button" ||

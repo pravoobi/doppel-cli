@@ -16,21 +16,22 @@ any OpenAI-compatible endpoint.
 A real run against the test fixture in this repo:
 
 ```text
-$ doppel scan test/fixtures/drift-demo --preset nebius
-doppel 0.1.0 · test/fixtures/drift-demo
-Models: cheap nebius:nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B · mid nebius:nvidia/nemotron-3-super-120b-a12b
+$ doppel scan test/fixtures/drift-demo --preset openai --out .doppel/eval
+doppel 0.2.0 · test/fixtures/drift-demo
+Loaded .env.local
+Models: cheap openai:gpt-5.4-mini · mid openai:gpt-5.4
 Indexed 23 design-system components; 68 raw candidates in 8 files, 18 shortlisted
-Described 23 components (23 from cache)
+Described 7 shortlisted components (0 from cache)
 Triage kept 18 of 18 candidates for review
+1 candidate(s) share markup with another in the same file; judging each pattern once
 
 Results: 16 drift · 1 intentional · 1 not drift · 0 dismissed by triage
   app/billing/page.tsx:17                  Alert     drift      high risk
-  app/billing/page.tsx:32                  Badge     drift      low risk
+  app/billing/page.tsx:32                  Badge     drift      high risk
   app/billing/page.tsx:38                  Button    drift      high risk
   ...
 
-19 model calls · 53,251 input / 35,070 output tokens · $0.05
-Reports: .doppel/doppel-report.json, .doppel/doppel-report.md, .doppel/doppel-report.sarif
+25 model calls · 58,549 input / 5,017 output tokens · cost unknown (no pricing for `openai:gpt-5.4-mini`, `openai:gpt-5.4`; add it under "pricing" in doppel.config.json)
 ```
 
 ## How it works
@@ -40,13 +41,15 @@ Reports: .doppel/doppel-report.json, .doppel/doppel-report.md, .doppel/doppel-re
 2. **Extract** candidate JSX subtrees and fingerprint them (tag, children, utility classes, ARIA
    role, handlers).
 3. **Shortlist** with deterministic rules: a candidate only reaches a model if it structurally
-   resembles a component you actually have. On the test fixture this drops 50 of 68 candidates
-   before any model call.
-4. **Triage** with a cheap model, 20 candidates per call.
+   resembles a component you actually have. On three real shadcn/ui apps this dropped 96% of raw
+   candidates before any model call. ARIA roles are respected: a `<button role="tab">` is a tab,
+   not a hand-rolled Button.
+4. **Triage** with a cheap model, 20 candidates per call, each with a short source excerpt.
 5. **Adjudicate** each surviving candidate with a stronger model and its full source: `DRIFT`,
    `INTENTIONAL_DEVIATION` (a marketing hero, a flagged experiment), or `NOT_DRIFT` (a layout
    wrapper that happens to share a card's classes). Drift comes back with a prop mapping and an
-   honest list of anything the component can't express.
+   honest list of anything the component can't express. Identical markup repeated in one file is
+   judged once, so copy-pasted siblings always get the same verdict.
 
 Steps 1-3 need no network and no API key: `--no-llm` stops there and reports unclassified
 candidates.
@@ -197,28 +200,49 @@ annotates the right files. Pull requests from forks don't receive repository sec
 
 ## Measured results
 
-On the planted-drift fixture in `test/fixtures/drift-demo` (18 known cases: 15 real drifts plus
-three traps, a marketing hero, a layout wrapper and an unrenderable component):
+### On real repositories
+
+Three public apps built on shadcn/ui, shallow clones taken in December 2026:
+[shadcn-ui/taxonomy](https://github.com/shadcn-ui/taxonomy),
+[mickasmt/next-saas-stripe-starter](https://github.com/mickasmt/next-saas-stripe-starter) and
+[nextjs/saas-starter](https://github.com/nextjs/saas-starter).
+
+- Of 1,016 raw JSX candidates across the three, 35 were shortlisted; 96% never reached a model.
+- With the `openai` preset, doppel made 23 drift calls. Hand-checked against the code, 19 were
+  real drift, 2 were debatable and 2 were wrong: **83% precision, 90% excluding the debatable
+  calls**. None of the 19 real drifts was missed.
+- Before two fixes these repos prompted (respecting ARIA roles, judging copy-pasted markup once),
+  the same check gave 27 drift calls with 5 wrong (70%).
+
+What it found: in taxonomy, four native `<button>`s styled with the library's own
+`buttonVariants()` instead of rendering `<Button>`, a hand-built "Featured" pill that is a
+`Badge`, and a `Callout` that re-implements `Alert`; in next-saas-stripe-starter, billing status
+pills that re-implement `Badge`. The remaining false positives are unstyled `<button>`s used as
+plain click targets (a menu toggle, a clickable avatar).
+
+Caveats: one person (the author) labelled the findings, each repo was scanned once, and precision
+is measured over shortlisted candidates only. It says nothing about drift the shortlist rules
+never catch; recall on real code is unmeasured. The labels and the exact commits scanned are in
+[`eval/real-repos.json`](eval/real-repos.json); `node scripts/eval-real.mjs <reports-dir>` scores
+your own runs against them.
+
+### On the test fixture
+
+`test/fixtures/drift-demo` has 18 planted cases: 15 real drifts plus three traps (a marketing hero,
+a layout wrapper and an unrenderable component).
 
 - The deterministic scanner reaches 100% recall and 100% precision, checked by the test suite.
-- Model classification, scored against the fixture's ground truth:
-
-| Preset | Runs at 18/18 | Calls per run | Tokens in / out | Cost per run |
-|---|---|---|---|---|
-| `openai` (GPT-5.4 mini + GPT-5.4) | 3 of 3 | 42 | ~73k / ~6k | not measured |
-| `anthropic` (Haiku 4.5 + Sonnet 5) | 2 of 2 | 42 | ~116k / ~13k | not measured |
-| `nebius` (Nemotron Nano + Super) | 1 of 2 | 19-20 (descriptions cached) | ~56k / ~36k | $0.04-0.05 |
-
-The other Nemotron run scored 17/18: it called the layout-wrapper trap an intentional deviation
-instead of "not drift". Both verdicts leave the code alone, so no wrong change would be suggested.
-Calls per run include 23 one-time component descriptions where the cache was cold. Cost is "not
-measured" where doppel has no verified price for the model; it never estimates one.
+- With 0.2.0 and the `openai` preset, 18 of 18 cases were classified correctly in 2 of 2 runs,
+  at 25 model calls per run from a cold cache.
+- With 0.1.0: `openai` 18/18 in 3 of 3 runs, `anthropic` (Haiku 4.5 + Sonnet 5) 18/18 in 2 of 2,
+  and `nebius` (Nemotron Nano + Super) 18/18 in 1 of 2 at $0.04-0.05 per run. The other Nemotron
+  run scored 17/18, calling the layout-wrapper trap an intentional deviation instead of "not
+  drift"; both verdicts leave the code alone.
 
 Reproduce it with `node dist/cli.js scan test/fixtures/drift-demo --out .doppel/eval` followed by
-`pnpm eval .doppel/eval`.
-
-This fixture was written by the author, so treat it as a regression test, not a benchmark, and
-read these as small samples.
+`pnpm eval .doppel/eval`. Cost is reported only where doppel has a verified price for the model;
+it never estimates one. The fixture was written by the author, so treat it as a regression test,
+not a benchmark.
 
 ## Library use
 

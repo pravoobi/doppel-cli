@@ -26,6 +26,8 @@ export type Finding = {
   triage: { confidence: number; reason: string } | null
   adjudication: Adjudication | null
   source: string
+  /** Set when this finding copies the verdict of identical markup in the same file ("file:line"). */
+  sameAs?: string
   error?: string
 }
 

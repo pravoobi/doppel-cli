@@ -1,0 +1,63 @@
+{
+  "note": "Hand labels for candidates doppel shortlisted in these repos, by the author, December 2026. T = real drift (should use the design-system component), F = not drift, D = debatable. Labels cover shortlisted candidates only; they say nothing about drift the shortlist misses.",
+  "repos": [
+    {
+      "name": "taxonomy",
+      "url": "https://github.com/shadcn-ui/taxonomy",
+      "commit": "298a8857c7128a0d121e7f699dfd729f23b3966d",
+      "labels": {
+        "app/(docs)/guides/page.tsx:30": "T",
+        "app/(docs)/guides/page.tsx:35": "T",
+        "app/(marketing)/page.tsx:86": "D",
+        "app/(marketing)/page.tsx:99": "D",
+        "app/(marketing)/page.tsx:112": "D",
+        "app/(marketing)/page.tsx:125": "D",
+        "app/(marketing)/page.tsx:139": "D",
+        "app/(marketing)/page.tsx:158": "D",
+        "app/(marketing)/page.tsx:216": "F",
+        "app/(marketing)/pricing/page.tsx:22": "T",
+        "components/callout.tsx:16": "T",
+        "components/editor.tsx:141": "T",
+        "components/empty-placeholder.tsx:14": "F",
+        "components/main-nav.tsx:49": "F",
+        "components/mdx-card.tsx:18": "T",
+        "components/mobile-nav.tsx:19": "F",
+        "components/post-create-button.tsx:61": "T",
+        "components/user-auth-form.tsx:101": "T",
+        "components/user-name-form.tsx:107": "T"
+      }
+    },
+    {
+      "name": "next-saas-stripe-starter",
+      "url": "https://github.com/mickasmt/next-saas-stripe-starter",
+      "commit": "c6df229ae73c207e87356d5e592779c511a9b56d",
+      "labels": {
+        "components/auth/auth-panel.tsx:79": "D",
+        "components/billing/billing-overview.tsx:186": "T",
+        "components/billing/billing-overview.tsx:191": "T",
+        "components/billing/billing-overview.tsx:251": "T",
+        "components/billing/billing-overview.tsx:339": "F",
+        "components/content/share-row.tsx:29": "T",
+        "components/dashboard/nav-find.tsx:118": "D",
+        "components/dashboard/settings/avatar-card.tsx:28": "F",
+        "components/dev/modules-panel.tsx:205": "T",
+        "components/dev/modules-panel.tsx:505": "F",
+        "components/dev/modules-panel.tsx:581": "D",
+        "components/marketing/category-tabs.tsx:109": "T",
+        "components/marketing/onboarding-demo.tsx:42": "F",
+        "components/marketing/pricing/pricing-plans.tsx:151": "T",
+        "components/marketing/pricing/pricing-plans.tsx:156": "T",
+        "components/shared/pagination.tsx:59": "T"
+      }
+    },
+    {
+      "name": "saas-starter",
+      "url": "https://github.com/nextjs/saas-starter",
+      "commit": "6e33e58b1e553a41fe22e6b941a7229a002de361",
+      "labels": {
+        "app/(dashboard)/layout.tsx:69": "F",
+        "app/(dashboard)/terminal.tsx:43": "T"
+      }
+    }
+  ]
+}

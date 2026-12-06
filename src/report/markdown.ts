@@ -42,6 +42,7 @@ function driftSection(f: Finding): string {
   const a = f.adjudication
   const out = [`### \`${f.file}:${f.line}\` → \`${f.component}\``, ""]
   if (a?.risk) out.push(`Risk: **${a.risk}**${f.triage ? ` · triage confidence ${Math.round(f.triage.confidence * 100)}%` : ""}`, "")
+  if (f.sameAs) out.push(`Same markup as \`${f.sameAs}\`, judged once for both.`, "")
   if (a?.rationale) out.push(a.rationale, "")
   const imp = importLine(f)
   if (imp) out.push(`Use: \`${imp}\``, "")
