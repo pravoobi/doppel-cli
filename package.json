@@ -29,8 +29,9 @@
     "prompts"
   ],
   "engines": {
-    "node": ">=20.12"
+    "node": ">=22"
   },
+  "packageManager": "pnpm@11.13.0",
   "keywords": [
     "design-system",
     "shadcn",

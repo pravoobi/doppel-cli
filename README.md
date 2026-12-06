@@ -1,5 +1,8 @@
 # doppel
 
+[![CI](https://github.com/pravoobi/doppel-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/pravoobi/doppel-cli/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/doppel-cli)](https://www.npmjs.com/package/doppel-cli)
+
 Find the places a React codebase re-implements a design-system component by hand.
 
 Every component library slowly accumulates copies of itself: a `<button className="...">` written
@@ -61,7 +64,7 @@ npx doppel-cli scan .            # one-off
 npm install -D doppel-cli        # or pin it in the repo
 ```
 
-Requires Node 20.12+. From source: `pnpm install && pnpm build && node dist/cli.js scan <path>`.
+Requires Node 22+. From source: `pnpm install && pnpm build && node dist/cli.js scan <path>`.
 
 ## API keys
 
@@ -178,16 +181,16 @@ jobs:
   doppel:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # --since needs the base branch history
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npx doppel-cli scan . --since origin/${{ github.base_ref }} --fail-on drift
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@v4
         if: always()
         with:
           sarif_file: .doppel/doppel-report.sarif
