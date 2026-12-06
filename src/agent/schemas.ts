@@ -39,3 +39,11 @@ export const AdjudicationSchema = z.object({
   risk: RiskSchema.nullable(),
 })
 export type Adjudication = z.infer<typeof AdjudicationSchema>
+
+/** No imports: those are computed from the design-system index, never trusted from the model. */
+export const MigrationSchema = z.object({
+  replacementJsx: z.string().min(1),
+  notes: z.string(),
+  confidence: z.number().min(0).max(1),
+})
+export type Migration = z.infer<typeof MigrationSchema>

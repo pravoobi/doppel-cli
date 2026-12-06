@@ -9,6 +9,27 @@ function promptText(options: unknown): string {
     .join("\n")
 }
 
+/** Cheap tier: answers describe prompts, and triages every candidate as its first shortlisted component. */
+export function cheapReply(prompt: string): string {
+  if (prompt.includes("documenting a design-system component")) {
+    return JSON.stringify({ description: "A component.", aliases: ["thing"] })
+  }
+  const json = prompt.split(/excerpt, truncated\):\r?\n/)[1].split(/\r?\n\r?\nFor EACH/)[0]
+  const candidates = JSON.parse(json) as Array<{ id: string; shortlist: string[] }>
+  return JSON.stringify({
+    results: candidates.map((c) => ({ id: c.id, match: c.shortlist[0], confidence: 0.9, reason: "looks alike" })),
+  })
+}
+
+/** Mid tier: every candidate is drift. */
+export const driftReply = JSON.stringify({
+  classification: "DRIFT",
+  rationale: "Hand-rolled copy of the component.",
+  propMapping: [{ from: "bg-red-50", to: "variant='destructive'", note: null }],
+  unmappable: [],
+  risk: "low",
+})
+
 /** A mock model that answers each call with the next reply (the last one repeats). */
 export function mockModel(replies: Reply[], tokens = { input: 100, output: 50 }) {
   let i = 0

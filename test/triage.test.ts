@@ -11,6 +11,8 @@ function candidate(id: string, shortlist: string[]): ShortlistedCandidate {
     line: 1,
     endLine: 1,
     sourceText: "<button />",
+    start: 0,
+    end: 10,
     shortlist,
     fingerprint: { rootTag: "button", depth: 0, childTags: [], classTokens: [], ariaRole: null, hasHandler: false, textSample: "", file: "/repo/page.tsx", line: 1 },
   }

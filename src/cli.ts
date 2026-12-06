@@ -29,7 +29,10 @@ Scan options:
   --model <provider:model>  Use one model for every tier, e.g. anthropic:claude-sonnet-5
   --model-cheap <spec>      Model for descriptions and triage
   --model-mid <spec>        Model for adjudication
+  --model-strong <spec>     Model for writing fixes (--suggest, --fix)
   --preset <name>           Built-in model set: anthropic | openai | nebius
+  --suggest                 Write a fix for each drift finding and type-check it in place (reports only)
+  --fix                     Like --suggest, and apply the fixes that type-check to your files
   --since <git-ref>         Only scan .tsx files changed since the merge base with <git-ref>
   --format <list>           Comma-separated: json,md,sarif (default: all)
   --out <dir>               Report directory, relative to the current directory (default: <path>/.doppel)
@@ -90,7 +93,18 @@ function printSummary(report: Report, files: string[]) {
     const loc = `${f.file}:${f.line}`.padEnd(width)
     const detail =
       f.status === "error" ? `error: ${f.error}` : f.adjudication?.risk ? `${f.adjudication.risk} risk` : f.shortlist.join(" / ")
-    console.log(`  ${loc}  ${(f.component ?? "").padEnd(8)}  ${f.status.padEnd(9)}  ${detail}`)
+    const fix = f.fix
+      ? `  fix ${f.fix.status}${f.fix.repaired ? " (repaired)" : ""}${f.fix.written ? ", written" : f.fix.notWritten ? ", not written (see report)" : ""}`
+      : ""
+    console.log(`  ${loc}  ${(f.component ?? "").padEnd(8)}  ${f.status.padEnd(9)}  ${detail.padEnd(12)}${fix}`)
+  }
+  if (s.fixes) {
+    const fx = s.fixes
+    console.log(
+      `\nFixes: ${fx.verified} verified · ${fx.partial} partially checked · ${fx.failed} failed` +
+        (fx.error ? ` · ${fx.error} not produced` : "") +
+        (fx.written ? ` · ${fx.written} written to disk` : "")
+    )
   }
   if (report.cost) console.log(`\n${costLine(report.cost)}`)
   console.log(`Reports: ${files.map(rel).join(", ")}`)
@@ -106,7 +120,10 @@ async function scan(argv: string[]) {
       model: { type: "string" },
       "model-cheap": { type: "string" },
       "model-mid": { type: "string" },
+      "model-strong": { type: "string" },
       preset: { type: "string" },
+      suggest: { type: "boolean" },
+      fix: { type: "boolean" },
       since: { type: "string" },
       format: { type: "string" },
       out: { type: "string" },
@@ -130,6 +147,10 @@ async function scan(argv: string[]) {
   if (values.preset && !(values.preset in PRESETS)) {
     throw new ConfigError(`--preset must be one of ${Object.keys(PRESETS).join(", ")} (got "${values.preset}")`)
   }
+  const fixes = values.fix ? "write" : values.suggest ? "suggest" : undefined
+  if (fixes && values["no-llm"]) {
+    throw new ConfigError(`--${values.fix ? "fix" : "suggest"} needs a model to write fixes; it can't be combined with --no-llm`)
+  }
 
   const config: DoppelConfig = {
     ...fileConfig,
@@ -139,6 +160,7 @@ async function scan(argv: string[]) {
       ...(values.model ? { cheap: values.model, mid: values.model, strong: values.model } : {}),
       ...(values["model-cheap"] ? { cheap: values["model-cheap"] } : {}),
       ...(values["model-mid"] ? { mid: values["model-mid"] } : {}),
+      ...(values["model-strong"] ? { strong: values["model-strong"] } : {}),
     },
   }
   const formats = parseFormats(values.format)
@@ -154,7 +176,7 @@ async function scan(argv: string[]) {
   globalThis.AI_SDK_LOG_WARNINGS = dedupedWarningLogger(log)
   log(`doppel ${VERSION} · ${root}`)
   if (envFiles.length > 0) log(`Loaded ${envFiles.map((f) => path.relative(process.cwd(), f) || f).join(", ")}`)
-  if (llm) log(`Models: cheap ${llm.models.cheap} · mid ${llm.models.mid}`)
+  if (llm) log(`Models: cheap ${llm.models.cheap} · mid ${llm.models.mid}${fixes ? ` · strong ${llm.models.strong}` : ""}`)
   else log("Mode: deterministic (--no-llm)")
   if (onlyFiles) log(`Scanning ${onlyFiles.length} changed .tsx file(s) since ${values.since}`)
 
@@ -168,6 +190,7 @@ async function scan(argv: string[]) {
     minConfidence: parseNumber(values["min-confidence"], "--min-confidence") ?? config.minConfidence,
     concurrency: parseNumber(values.concurrency, "--concurrency") ?? config.concurrency,
     cacheDir: path.join(outDir, "cache"),
+    fixes,
     onProgress: log,
   })
 

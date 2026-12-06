@@ -15,10 +15,42 @@ function cell(text: string): string {
   return text.replace(/\|/g, "\\|").replace(/\r?\n/g, " ")
 }
 
-function fence(code: string): string {
+function fence(code: string, lang = "tsx"): string {
   const longest = Math.max(2, ...(code.match(/`+/g) ?? []).map((m) => m.length))
   const ticks = "`".repeat(longest + 1)
-  return `${ticks}tsx\n${code}\n${ticks}`
+  return `${ticks}${lang}\n${code.replace(/\n$/, "")}\n${ticks}`
+}
+
+function fixSection(f: Finding): string[] {
+  const fix = f.fix
+  if (!fix) return []
+  const written = fix.written ? " Written to disk." : fix.notWritten ? ` Not written: ${fix.notWritten}.` : ""
+  switch (fix.status) {
+    case "verified":
+      return [`**Suggested fix**, type-checks in place with no new errors.${written}`, "", fence(fix.diff, "diff"), ""]
+    case "partial":
+      return [
+        "**Suggested fix**, type-checked without the repo's dependencies installed, so props weren't checked. Review before applying.",
+        "",
+        fence(fix.diff, "diff"),
+        "",
+      ]
+    case "failed":
+      return [
+        `**Fix attempt failed type-check${fix.repaired ? " after one repair" : ""}**, not applied:`,
+        "",
+        ...fix.errors.slice(0, 5).map((e) => `- \`${e.replace(/`/g, "'")}\``),
+        "",
+        "<details><summary>Attempted change</summary>",
+        "",
+        fence(fix.diff, "diff"),
+        "",
+        "</details>",
+        "",
+      ]
+    case "error":
+      return [`Couldn't produce a fix: ${fix.errors[0] ?? "unknown error"}`, ""]
+  }
 }
 
 export function formatUsd(n: number): string {
@@ -59,7 +91,10 @@ function driftSection(f: Finding): string {
   if (a && a.unmappable.length > 0) {
     out.push("Can't be mapped cleanly:", ...a.unmappable.map((u) => `- \`${u}\``), "")
   }
-  out.push("<details><summary>Source</summary>", "", fence(f.source), "", "</details>", "")
+  out.push(...fixSection(f))
+  if (!f.fix || f.fix.status === "error") {
+    out.push("<details><summary>Source</summary>", "", fence(f.source), "", "</details>", "")
+  }
   return out.join("\n")
 }
 
@@ -76,6 +111,18 @@ export function toMarkdown(report: Report): string {
         `${s.triagedOut} dismissed by triage, ${s.intentional} intentional, ${s.notDrift} not drift.`,
       ""
     )
+    if (s.fixes) {
+      const fx = s.fixes
+      out.push(
+        `Fixes: **${fx.verified} verified** by type-check` +
+          (fx.partial ? `, ${fx.partial} partially checked` : "") +
+          (fx.failed ? `, ${fx.failed} failed` : "") +
+          (fx.error ? `, ${fx.error} not produced` : "") +
+          (fx.written ? `; ${fx.written} written to disk` : "") +
+          ".",
+        ""
+      )
+    }
   } else {
     out.push(
       `Deterministic scan (no model): **${s.shortlisted} candidate${s.shortlisted === 1 ? "" : "s"}** structurally ` +

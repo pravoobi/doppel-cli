@@ -47,6 +47,9 @@ export type Candidate = {
   fingerprint: Fingerprint
   /** The candidate's own JSX source text. */
   sourceText: string
+  /** Character offsets of the element in its file: replacing exactly this span is the patch. */
+  start: number
+  end: number
 }
 
 export type ShortlistedCandidate = Candidate & {

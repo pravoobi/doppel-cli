@@ -6,6 +6,10 @@ import { mapLimit } from "./agent/concurrency.js"
 import { describeComponents } from "./agent/describe.js"
 import { triageCandidates } from "./agent/triage.js"
 import { ConfigError } from "./errors.js"
+import { readSource } from "./fix/source.js"
+import { suggestFix } from "./fix/suggest.js"
+import { TypeChecker } from "./fix/verify.js"
+import { writeVerifiedFixes } from "./fix/write.js"
 import type { Llm } from "./llm/router.js"
 import type { Finding, Report, ReportStats } from "./report/types.js"
 import { buildDsIndex } from "./scanner/index-ds.js"
@@ -73,6 +77,11 @@ export type RunOptions = ScanOptions & {
   cacheDir?: string
   /** Recorded on the report when the scan was limited to changed files. */
   since?: string
+  /**
+   * "suggest" writes a verified replacement into each drift finding; "write" also applies the
+   * verified ones to disk. Omit for a report-only run with no strong-tier calls.
+   */
+  fixes?: "suggest" | "write"
   onProgress?: (message: string) => void
 }
 
@@ -92,6 +101,67 @@ function fileLines(cache: Map<string, string[]>, file: string): string[] {
 /** A `doppel-ignore` comment on either of the two lines directly above the candidate. */
 function isIgnored(lines: string[], line: number): boolean {
   return lines.slice(Math.max(0, line - 3), line - 1).some((l) => l.includes(IGNORE_MARKER))
+}
+
+async function runFixes(
+  llm: Llm,
+  scan: ScanResult,
+  findings: Finding[],
+  componentsByName: Map<string, DsComponent>,
+  linesCache: Map<string, string[]>,
+  opts: { concurrency: number; write: boolean; progress: (m: string) => void }
+): Promise<NonNullable<ReportStats["fixes"]>> {
+  const candidatesById = new Map(scan.shortlisted.map((c) => [c.id, c]))
+  const drift = findings.filter((f) => f.status === "drift" && f.component)
+  const byIdFinding = new Map(drift.map((f) => [f.id, f]))
+  const checker = new TypeChecker(scan.root)
+  opts.progress(
+    `Writing fixes for ${drift.length} drift finding(s) with ${llm.models.strong}` +
+      (checker.depsInstalled ? "" : " (dependencies not installed: fixes can only be partially type-checked)")
+  )
+
+  await mapLimit(drift, opts.concurrency, async (f) => {
+    const c = candidatesById.get(f.id)!
+    const component = componentsByName.get(f.component!)!
+    const { text } = readSource(c.file)
+    if (text.slice(c.start, c.end) !== c.sourceText) {
+      f.fix = { status: "error", replacement: "", imports: [], diff: "", notes: "", confidence: 0, repaired: false, errors: ["the file changed during the scan"], span: { start: c.start, end: c.end } }
+      return
+    }
+    f.fix = await suggestFix(llm, checker, {
+      candidateSource: c.sourceText,
+      surroundingSource: surroundingSource(fileLines(linesCache, c.file), c.line, c.endLine),
+      component,
+      related: scan.dsIndex.components.filter((d) => d.importPath === component.importPath && d.name !== component.name),
+      adjudication: f.adjudication!,
+      nested: drift
+        .filter((o) => o !== f && o.file === f.file)
+        .map((o) => candidatesById.get(o.id)!)
+        .filter((o) => o.start >= c.start && o.end <= c.end)
+        .map((o) => ({ source: o.sourceText, component: byIdFinding.get(o.id)!.component! })),
+      file: c.file,
+      relPath: f.file,
+      originalText: text,
+      span: { start: c.start, end: c.end },
+      dsComponents: scan.dsIndex.components,
+    })
+  })
+
+  let written = 0
+  if (opts.write) {
+    const result = writeVerifiedFixes(scan.root, findings, scan.dsIndex.components, checker)
+    written = result.written
+    for (const s of result.skippedFiles) opts.progress(`Not written: ${s.file} (${s.reason})`)
+  }
+
+  const fixes = drift.map((f) => f.fix?.status)
+  return {
+    verified: fixes.filter((s) => s === "verified").length,
+    partial: fixes.filter((s) => s === "partial").length,
+    failed: fixes.filter((s) => s === "failed").length,
+    error: fixes.filter((s) => s === "error").length,
+    written,
+  }
 }
 
 /** Same file, same component, same element shape. Text, icons and handlers may differ. */
@@ -121,6 +191,7 @@ export async function runDoppel(opts: RunOptions): Promise<Report> {
   const scan = scanRepo(opts)
   const rel = (f: string) => path.relative(scan.root, f).replace(/\\/g, "/")
   const linesCache = new Map<string, string[]>()
+  let fixSummary: ReportStats["fixes"]
   progress(
     `Indexed ${scan.dsIndex.components.length} design-system components; ` +
       `${scan.candidates.length} raw candidates in ${scan.scannedFiles.length} files, ${scan.shortlisted.length} shortlisted`
@@ -223,6 +294,14 @@ export async function runDoppel(opts: RunOptions): Promise<Report> {
         }
       }
     })
+
+    if (opts.fixes) {
+      fixSummary = await runFixes(llm, scan, findings, componentsByName, linesCache, {
+        concurrency,
+        write: opts.fixes === "write",
+        progress,
+      })
+    }
   }
 
   for (const f of findings) {
@@ -243,6 +322,7 @@ export async function runDoppel(opts: RunOptions): Promise<Report> {
     intentional: count("intentional"),
     notDrift: count("not-drift"),
     errors: count("error"),
+    ...(fixSummary ? { fixes: fixSummary } : {}),
   }
 
   return {

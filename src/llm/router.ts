@@ -44,6 +44,8 @@ export type GenerateRequest<T> = {
   schema: z.ZodType<T>
   schemaName: string
   maxOutputTokens?: number
+  /** Defaults to 0 for repeatable output; models that don't support it ignore it. */
+  temperature?: number
 }
 
 export class LlmError extends Error {
@@ -117,7 +119,7 @@ export class Llm {
           prompt,
           output: Output.object({ schema: req.schema, name: req.schemaName }),
           maxOutputTokens: req.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-          temperature: 0,
+          temperature: req.temperature ?? 0,
           maxRetries: 2,
         })
         const output = result.output as T

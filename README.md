@@ -54,8 +54,52 @@ Results: 16 drift · 1 intentional · 1 not drift · 0 dismissed by triage
    honest list of anything the component can't express. Identical markup repeated in one file is
    judged once, so copy-pasted siblings always get the same verdict.
 
+6. **Fix**, with `--suggest` or `--fix`: a strong model writes the replacement JSX for each drift
+   finding, and doppel applies it to the real file in memory and type-checks it with your
+   tsconfig. Imports are worked out from the design-system index, not trusted from the model. A
+   fix that introduces a type error gets one repair attempt with the compiler's message.
+
 Steps 1-3 need no network and no API key: `--no-llm` stops there and reports unclassified
 candidates.
+
+## Fixing drift
+
+```bash
+doppel scan . --suggest   # write a fix for each drift finding into the reports
+doppel scan . --fix       # also apply the fixes that pass the type-check to your files
+```
+
+Each fix is checked where it will live: the edit is applied to the actual file in memory and
+type-checked with the repo's own tsconfig, so variables and handlers from the surrounding
+component resolve as they do in your app. Only errors the fix introduces count, so a repo with
+existing type errors can still get verified fixes. Every fix lands in one of four states:
+
+| Status | Meaning | Written by `--fix` |
+|---|---|---|
+| `verified` | No new type errors, with React's types installed, so props and variants were checked | yes |
+| `partial` | No new type errors, but dependencies aren't installed, so props weren't checked | no |
+| `failed` | Still introduces type errors after one repair; the report shows the errors | no |
+| `error` | No usable replacement was produced | no |
+
+Install your dependencies before running `--fix`, or every fix will be `partial` and nothing gets
+written.
+
+What the fix step takes care of for you:
+- Imports: added to the file's existing import from the same module where there is one, with the
+  file's own quote and semicolon style, after any `"use client"` directive. An import that the
+  fix made unused is removed; imports that were already unused are left alone.
+- Quote style: the model writes single-quoted attributes (a double quote inside JSON output is
+  where models truncate), and doppel converts them back to your file's style, so the diff holds
+  only real changes.
+- Nested drift: when a hand-rolled element sits inside another one, the outer fix is asked to
+  convert both. If it doesn't, the inner fix is reported as not written; running `--fix` again
+  picks it up.
+- Safety: all of a file's fixes are applied together and type-checked once more before anything
+  is written. If they conflict, that file is left untouched.
+
+Fixes are verified by the type-checker, not by rendering. A fix that type-checks can still change
+how something looks (the model's notes say when it expects that), so review the diff. Visual
+verification is on the roadmap.
 
 ## Install
 
@@ -90,6 +134,8 @@ doppel scan [path]                        # scan with the model inferred from yo
 doppel scan . --no-llm                    # deterministic only, no key needed
 doppel scan . --since origin/main         # only files changed on this branch
 doppel scan . --fail-on drift             # exit 1 if any drift is found (CI gate)
+doppel scan . --suggest                   # also write a type-checked fix for each drift finding
+doppel scan . --fix                       # and apply the verified fixes to your files
 doppel scan . --format md --out reports   # choose report formats and location
 doppel init                               # write a starter doppel.config.json
 ```
@@ -113,20 +159,23 @@ before any model call.
 ## Choosing a model
 
 doppel uses three tiers: **cheap** (component descriptions, triage), **mid** (adjudication), and
-**strong** (reserved for code generation in a later release). Pick models in any of these ways,
+**strong** (writing fixes, only with `--suggest` or `--fix`). Pick models in any of these ways,
 highest precedence first:
 
-1. Flags: `--model provider:model` for every tier, or `--model-cheap` / `--model-mid`.
+1. Flags: `--model provider:model` for every tier, or `--model-cheap` / `--model-mid` /
+   `--model-strong`.
 2. `models` in `doppel.config.json`.
 3. `--preset anthropic`, `--preset openai` or `--preset nebius`.
 4. Nothing: the preset follows whichever key is set, checked in the order `ANTHROPIC_API_KEY`,
    `OPENAI_API_KEY`, `NEBIUS_API_KEY`.
 
-| Preset | Triage (cheap) | Adjudication (mid) |
-|---|---|---|
-| `anthropic` | `claude-haiku-4-5-20251001` | `claude-sonnet-5` |
-| `openai` | `gpt-5.4-mini` | `gpt-5.4` |
-| `nebius` | `nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B` | `nvidia/nemotron-3-super-120b-a12b` |
+| Preset | Triage (cheap) | Adjudication (mid) | Fixes (strong) |
+|---|---|---|---|
+| `anthropic` | `claude-haiku-4-5-20251001` | `claude-sonnet-5` | `claude-opus-5-5` |
+| `openai` | `gpt-5.4-mini` | `gpt-5.4` | `gpt-5.5` |
+| `nebius` | `nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B` | `nvidia/nemotron-3-super-120b-a12b` | `nvidia/Nemotron-3-Ultra-550b-a55b` |
+
+Fixes have been measured with the `openai` preset only so far.
 
 Any other model works through its provider prefix:
 
@@ -203,6 +252,31 @@ annotates the right files. Pull requests from forks don't receive repository sec
 
 ## Measured results
 
+### Fixes
+
+With 0.3.0 and the `openai` preset (GPT-5.5 writing fixes), dependencies installed:
+
+| Repository | Drift found | Fixes verified | Written by `--fix` | Project's own `tsc` afterwards |
+|---|---|---|---|---|
+| test fixture | 16 | 16 (no repairs needed) | 14, plus 2 nested ones converted by their outer fix | clean, as before |
+| shadcn-ui/taxonomy | 10 | 10 | 9 | 21 errors, the same 21 it had before |
+
+- The project's own compiler is an independent check: on taxonomy that was TypeScript 4.7.4, not
+  the TypeScript bundled with doppel. Its 21 existing errors come from generated Prisma and
+  Contentlayer types that weren't built.
+- A rescan of the fixed fixture finds only its two "leave this alone" traps; all 16 drifts are gone.
+- On taxonomy, one nested fix (a "Featured" pill inside a guide card) wasn't converted by its
+  outer fix; a second `--fix` run fixed it, and the error count stayed at 21.
+- No changed line in the fixture's diff differs only by quote style.
+- With real React types installed, a deliberately wrong variant fails verification with the
+  component's actual list of variants, so "verified" means props were checked.
+- Taxonomy's drift count moved between runs (11, then 10): the adjudicator judges one borderline
+  empty-state component differently from run to run.
+
+For comparison, the hackathon prototype this grew out of type-checked 3 of 14 fixes on the same
+fixture: it verified each snippet in a standalone harness, where variables from the surrounding
+component don't exist, and trusted the model to list imports.
+
 ### On real repositories
 
 Three public apps built on shadcn/ui, shallow clones taken in December 2026:
@@ -258,8 +332,8 @@ console.log(report.stats.drift, toMarkdown(report))
 
 ## Roadmap
 
-- **Migrate and verify.** Generate the replacement JSX, add the import deterministically, and
-  prove the change by rendering before and after (via Storybook where available) and pixel-diffing.
+- **Visual verification.** Render before and after each fix (via Storybook where available) and
+  pixel-diff them, so a fix is checked for appearance as well as types.
 - **GitHub Action.** A packaged action that posts the Markdown report and suggested changes on
   the PR.
 

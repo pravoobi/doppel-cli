@@ -91,6 +91,8 @@ function walkFile(sf: SourceFile, out: Candidate[]) {
             endLine: child.getEndLineNumber(),
             fingerprint,
             sourceText: child.getText(),
+            start: child.getStart(),
+            end: child.getEnd(),
           })
           if (isDialogOverlay(fingerprint)) continue
         }

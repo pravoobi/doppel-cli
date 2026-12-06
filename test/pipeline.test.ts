@@ -5,31 +5,13 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { Llm } from "../src/llm/router.js"
 import { runDoppel } from "../src/pipeline.js"
-import { mockModel } from "./helpers.js"
+import { cheapReply, driftReply, mockModel } from "./helpers.js"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const FIXTURE_ROOT = path.resolve(__dirname, "fixtures/drift-demo")
 const tiers = { cheap: "test:cheap", mid: "test:mid", strong: "test:strong" }
 
 /** Cheap tier: answers describe prompts, and triages every candidate as its first shortlisted component. */
-function cheapReply(prompt: string): string {
-  if (prompt.includes("documenting a design-system component")) {
-    return JSON.stringify({ description: "A component.", aliases: ["thing"] })
-  }
-  const json = prompt.split(/excerpt, truncated\):\r?\n/)[1].split(/\r?\n\r?\nFor EACH/)[0]
-  const candidates = JSON.parse(json) as Array<{ id: string; shortlist: string[] }>
-  return JSON.stringify({
-    results: candidates.map((c) => ({ id: c.id, match: c.shortlist[0], confidence: 0.9, reason: "looks alike" })),
-  })
-}
-
-const driftReply = JSON.stringify({
-  classification: "DRIFT",
-  rationale: "Hand-rolled copy of the component.",
-  propMapping: [{ from: "bg-red-50", to: "variant='destructive'", note: null }],
-  unmappable: [],
-  risk: "low",
-})
 
 function makeLlm() {
   const cheap = mockModel([cheapReply])
