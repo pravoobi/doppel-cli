@@ -1,0 +1,3 @@
+# LF everywhere, so prompts, fixtures and line numbers are identical on every OS.
+# Windows CI checked files out as CRLF and broke tests that parse prompt text.
+* text=auto eol=lf

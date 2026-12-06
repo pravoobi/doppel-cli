@@ -24,7 +24,8 @@ export function loadPrompt(name: string, vars: Record<string, string> = {}): str
   promptsDir ??= findPromptsDir()
   let template = cache.get(name)
   if (template === undefined) {
-    template = fs.readFileSync(path.join(promptsDir, `${name}.md`), "utf8")
+    // Normalised so a package published from a CRLF checkout sends the same text.
+    template = fs.readFileSync(path.join(promptsDir, `${name}.md`), "utf8").replace(/\r\n/g, "\n")
     cache.set(name, template)
   }
 
