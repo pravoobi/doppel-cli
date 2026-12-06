@@ -28,17 +28,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Node before pnpm: pnpm 11 needs Node 22.13+, and installing it with the runner's
-      # default Node failed ("self-installer exits with code 1").
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
 
-      # Reads the pnpm version from "packageManager" in package.json. It caches the store
-      # itself, since setup-node's pnpm cache needs pnpm installed before it runs.
-      - uses: pnpm/action-setup@v6
-        with:
-          cache: true
+      # Installs the exact pnpm pinned in package.json's "packageManager". pnpm/action-setup@v6
+      # failed on every runner with an opaque "self-installer exits with code 1", so this uses
+      # plain npm, whose errors show up in the log.
+      - name: Install pnpm
+        shell: bash
+        run: npm install -g "$(node -p "require('./package.json').packageManager")"
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
