@@ -215,9 +215,62 @@ until you add a price. It never estimates one.
 Component descriptions are cached in `.doppel/cache/`, keyed by model and component source, so
 repeat runs only pay for components that changed. Cache that directory in CI.
 
+## GitHub Action
+
+The action scans the files a pull request changed and posts the results on the PR:
+
+- one summary comment with every finding, updated in place on each push;
+- an inline review comment on each drift whose lines the PR added or changed. When a fix type-checked
+  and needs no new import, it is a one-click suggestion. When it needs an import, the comment
+  shows the full diff;
+- the report in the run's job summary.
+
+Drift in lines the PR didn't touch only goes in the summary, so a PR isn't blamed for old code.
+Re-runs don't repeat inline comments.
+
+```yaml
+name: design-system drift
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  doppel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }} # inline comments need the PR's own lines
+          fetch-depth: 0 # to find the merge base
+      - run: npm ci # fixes are type-checked against your real types
+      - uses: pravoobi/doppel-cli@v0.4.0
+        with:
+          args: --preset openai
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+```
+
+| Input | Default | |
+|---|---|---|
+| `path` | `.` | Directory to scan (an app inside a monorepo, say) |
+| `suggest` | `true` | Write and type-check fixes for each drift |
+| `inline-comments` | `true` | Post inline review comments, not just the summary |
+| `fail-on` | `none` | `drift` fails the job when drift is found |
+| `args` | | Extra `doppel scan` arguments, e.g. `--preset openai` or `--model …` |
+| `github-token` | `github.token` | Token used to comment |
+
+Outputs: `drift` (count), `report-json` and `report-sarif` (paths). To also get code-scanning
+annotations, add `security-events: write` and upload `${{ steps.<id>.outputs.report-sarif }}`
+with `github/codeql-action/upload-sarif`.
+
+The action brings its own Node 22 if the runner's is older. Without an API key in the
+environment, it runs the deterministic scan only (`--no-llm`) and says so. Pull requests from
+forks get neither secrets nor a writable token: the scan falls back to `--no-llm`, and the report
+lands in the job summary instead of a comment.
+
 ## In CI
 
-A GitHub Actions job that scans only the PR's changes, fails on drift, and shows findings as
+Without the action, a job that scans only the PR's changes, fails on drift, and shows findings as
 inline annotations through code scanning:
 
 ```yaml
@@ -334,8 +387,6 @@ console.log(report.stats.drift, toMarkdown(report))
 
 - **Visual verification.** Render before and after each fix (via Storybook where available) and
   pixel-diff them, so a fix is checked for appearance as well as types.
-- **GitHub Action.** A packaged action that posts the Markdown report and suggested changes on
-  the PR.
 
 ## Development
 

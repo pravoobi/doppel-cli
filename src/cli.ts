@@ -7,6 +7,8 @@ import { CONFIG_FILENAME, loadConfigFile, type DoppelConfig } from "./config.js"
 import { loadDotEnv } from "./env.js"
 import { ConfigError } from "./errors.js"
 import { changedFilesSince } from "./git.js"
+import { GitHubError } from "./github/client.js"
+import { githubComment } from "./github/command.js"
 import { PRESETS, resolveTierModels } from "./llm/models.js"
 import { Llm, LlmError } from "./llm/router.js"
 import { dedupedWarningLogger } from "./llm/warnings.js"
@@ -22,6 +24,8 @@ const HELP = `doppel ${VERSION}: find hand-rolled UI that duplicates your design
 Usage:
   doppel scan [path] [options]   Scan a React/TSX repo (default: current directory)
   doppel init [path]             Write a starter ${CONFIG_FILENAME}
+  doppel github-comment <report> Post a scan's JSON report to the current pull request (GitHub Actions)
+                                 --no-inline  only the summary comment, no review comments
 
 Scan options:
   --ds <dir>                Design-system directory, relative to path (default: auto-detect components/ui)
@@ -241,6 +245,12 @@ async function main(): Promise<number> {
   }
   if (command === "scan") return scan(rest)
   if (command === "init") return init(rest)
+  if (command === "github-comment") {
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { "no-inline": { type: "boolean" } } })
+    if (!positionals[0]) throw new ConfigError("Usage: doppel github-comment <path/to/doppel-report.json> [--no-inline]")
+    await githubComment(positionals[0], { inline: !values["no-inline"] })
+    return 0
+  }
   throw new ConfigError(`Unknown command "${command}". Run doppel --help.`)
 }
 
@@ -255,7 +265,7 @@ main().then(
     if (err instanceof ConfigError || isArgError) {
       console.error(`doppel: ${(err as Error).message}`)
       process.exitCode = 2
-    } else if (err instanceof LlmError) {
+    } else if (err instanceof LlmError || err instanceof GitHubError) {
       console.error(`doppel: ${err.message}`)
       process.exitCode = 3
     } else {

@@ -1,0 +1,123 @@
+name: doppel
+description: Find hand-rolled UI that duplicates your design system, and suggest type-checked fixes on the pull request.
+author: Venkata Praveen Velisetty
+branding:
+  icon: copy
+  color: purple
+
+inputs:
+  version:
+    description: doppel-cli version to run from npm.
+    default: "0.4.0"
+  path:
+    description: Directory to scan, relative to the repository root.
+    default: "."
+  suggest:
+    description: >-
+      Write a type-checked fix for each drift finding ("true" or "false"). Install your
+      dependencies before this step, or fixes can only be partially checked.
+    default: "true"
+  inline-comments:
+    description: Post review comments (with one-click suggestions where possible) on drift inside the diff.
+    default: "true"
+  fail-on:
+    description: Fail the step when drift is found ("drift") or never ("none").
+    default: "none"
+  args:
+    description: Extra arguments for `doppel scan`, e.g. "--preset openai" or "--ds src/components/ui".
+    default: ""
+  github-token:
+    description: Token used to comment on the pull request.
+    default: ${{ github.token }}
+
+outputs:
+  drift:
+    description: Number of drift findings.
+    value: ${{ steps.results.outputs.drift }}
+  report-json:
+    description: Path to the JSON report.
+    value: ${{ steps.scan.outputs.out }}/doppel-report.json
+  report-sarif:
+    description: Path to the SARIF report, for github/codeql-action/upload-sarif.
+    value: ${{ steps.scan.outputs.out }}/doppel-report.sarif
+
+runs:
+  using: composite
+  steps:
+    - name: Check Node version
+      id: node
+      shell: bash
+      run: echo "major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
+
+    # Only when the runner's Node is too old, so this action doesn't change the Node version
+    # the rest of your workflow uses.
+    - name: Set up Node 22
+      if: fromJSON(steps.node.outputs.major) < 22
+      uses: actions/setup-node@v7
+      with:
+        node-version: 22
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        DOPPEL_VERSION: ${{ inputs.version }}
+        DOPPEL_PATH: ${{ inputs.path }}
+        DOPPEL_SUGGEST: ${{ inputs.suggest }}
+        DOPPEL_ARGS: ${{ inputs.args }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        out="$RUNNER_TEMP/doppel"
+        echo "out=$out" >> "$GITHUB_OUTPUT"
+        flags=(--out "$out" --format json,md,sarif)
+
+        if [ -n "$BASE_SHA" ]; then
+          if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --quiet origin "$BASE_SHA" || true
+          fi
+          if ! git merge-base "$BASE_SHA" HEAD >/dev/null 2>&1; then
+            echo "::error::doppel needs the pull request's base commit history. Use actions/checkout with fetch-depth: 0."
+            exit 2
+          fi
+          flags+=(--since "$BASE_SHA")
+          if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then
+            echo "::warning::The checkout isn't the pull request's head commit, so GitHub may reject inline comment positions. Use actions/checkout with ref: \${{ github.event.pull_request.head.sha }}."
+          fi
+        fi
+
+        if [ -z "$ANTHROPIC_API_KEY$OPENAI_API_KEY$NEBIUS_API_KEY$OPENROUTER_API_KEY" ] && [[ "$DOPPEL_ARGS" != *--model* ]]; then
+          echo "::notice::No model API key in the environment (expected on pull requests from forks). Running the deterministic scan only."
+          flags+=(--no-llm)
+        elif [ "$DOPPEL_SUGGEST" = "true" ]; then
+          flags+=(--suggest)
+        fi
+
+        # shellcheck disable=SC2086 # DOPPEL_ARGS is meant to split into separate arguments
+        npx --yes "doppel-cli@$DOPPEL_VERSION" scan "$DOPPEL_PATH" "${flags[@]}" $DOPPEL_ARGS
+
+    - name: Comment on the pull request
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        DOPPEL_VERSION: ${{ inputs.version }}
+        DOPPEL_INLINE: ${{ inputs.inline-comments }}
+        REPORT: ${{ steps.scan.outputs.out }}/doppel-report.json
+      run: |
+        inline=()
+        [ "$DOPPEL_INLINE" = "true" ] || inline=(--no-inline)
+        npx --yes "doppel-cli@$DOPPEL_VERSION" github-comment "$REPORT" "${inline[@]}"
+
+    - name: Results
+      id: results
+      shell: bash
+      env:
+        REPORT: ${{ steps.scan.outputs.out }}/doppel-report.json
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        drift=$(node -p "require(process.env.REPORT).stats.drift")
+        echo "drift=$drift" >> "$GITHUB_OUTPUT"
+        if [ "$FAIL_ON" = "drift" ] && [ "$drift" -gt 0 ]; then
+          echo "::error::doppel found $drift hand-rolled design-system component(s). See the pull request comment or the job summary."
+          exit 1
+        fi
