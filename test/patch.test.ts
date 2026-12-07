@@ -59,6 +59,12 @@ describe("applyPatch", () => {
     expect(result.text.match(/@\/components\/ui\/card/g)).toHaveLength(1)
   })
 
+  it("reports a module that gains several names as one final import line", () => {
+    const original = `export function A() {\n  return <section>T</section>\n}\n`
+    const result = applyPatch(original, spanOf(original, "<section>T</section>"), "<Card><CardHeader><CardTitle>T</CardTitle></CardHeader></Card>", components)
+    expect(result.imports).toEqual([`import { Card, CardHeader, CardTitle } from "@/components/ui/card"`])
+  })
+
   it("does not re-import a component the file already has", () => {
     const original = `import { Button } from "@/components/ui/button"\nexport function A() {\n  return <a>Go</a>\n}\n`
     const result = applyPatch(original, spanOf(original, "<a>Go</a>"), "<Button>Go</Button>", components)

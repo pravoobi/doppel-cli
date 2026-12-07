@@ -143,15 +143,17 @@ function removeImportsMadeUnused(sf: SourceFile, usedBefore: Set<string>) {
   }
 }
 
-function addNamedImport(sf: SourceFile, name: string, moduleSpecifier: string): string {
+function addNamedImport(sf: SourceFile, name: string, moduleSpecifier: string): void {
   const existing = sf
     .getImportDeclarations()
     .find((d) => d.getModuleSpecifierValue() === moduleSpecifier && !d.isTypeOnly() && !d.getNamespaceImport())
   if (existing) {
     existing.addNamedImport(name)
-    return existing.getText()
+    return
   }
   const imports = sf.getImportDeclarations()
+  // Read the style before inserting; afterwards the new declaration would count as a sample.
+  const semicolons = usesSemicolons(sf)
   // After the last import; with none, after leading directives so "use client" stays first.
   let index = 0
   if (imports.length > 0) {
@@ -161,16 +163,15 @@ function addNamedImport(sf: SourceFile, name: string, moduleSpecifier: string): 
     while (index < statements.length && /^\s*["']use (client|server)["'];?\s*$/.test(statements[index].getText())) index++
   }
   const declaration = sf.insertImportDeclaration(index, { namedImports: [name], moduleSpecifier })
-  if (!usesSemicolons(sf) && declaration.getText().endsWith(";")) {
+  if (!semicolons && declaration.getText().endsWith(";")) {
     declaration.replaceWithText(declaration.getText().slice(0, -1))
   }
-  return sf.getImportDeclarations().find((d) => d.getModuleSpecifierValue() === moduleSpecifier)!.getText()
 }
 
 /** Follow the file's own style: its existing imports if it has any, otherwise its statements. */
 function usesSemicolons(sf: SourceFile): boolean {
   const imports = sf.getImportDeclarations().filter((d) => d.getText().length > 0)
-  const sample = imports.length > 1 ? imports.slice(0, -1) : sf.getStatements()
+  const sample = imports.length > 0 ? imports : sf.getStatements()
   const withSemicolon = sample.filter((s) => s.getText().trimEnd().endsWith(";")).length
   return withSemicolon * 2 >= sample.length && withSemicolon > 0
 }
@@ -227,7 +228,7 @@ export function applyPatches(originalText: string, edits: Edit[], dsComponents: 
   removeImportsMadeUnused(sf, usedBefore)
   const inScope = namesInScope(sf)
   const byName = new Map(dsComponents.map((c) => [c.name, c]))
-  const imports = new Set<string>()
+  const importedFrom = new Set<string>()
   const unresolvedTags: string[] = []
 
   for (const tag of tags) {
@@ -237,14 +238,20 @@ export function applyPatches(originalText: string, edits: Edit[], dsComponents: 
       unresolvedTags.push(tag)
       continue
     }
-    imports.add(addNamedImport(sf, tag, component.importPath))
+    addNamedImport(sf, tag, component.importPath)
+    importedFrom.add(component.importPath)
     inScope.add(tag)
   }
+  // Read each declaration once every name is in, so a module imported twice reads as one line.
+  const imports = sf
+    .getImportDeclarations()
+    .filter((d) => importedFrom.has(d.getModuleSpecifierValue()) && !d.isTypeOnly() && !d.getNamespaceImport())
+    .map((d) => d.getText())
 
   return {
     text: sf.getFullText(),
     replacement: replacements.join("\n"),
-    imports: [...imports],
+    imports,
     unresolvedTags,
     syntaxErrors,
   }
