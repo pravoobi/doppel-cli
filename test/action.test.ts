@@ -5,7 +5,6 @@
 
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
@@ -29,12 +28,11 @@ describe("action.yml", () => {
   })
 
   it("has valid bash in every run step", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doppel-action-"))
     for (const step of action.runs.steps.filter((s) => s.run)) {
-      // Actions renders ${{ }} expressions before bash ever sees the script.
-      const file = path.join(dir, "step.sh")
-      fs.writeFileSync(file, step.run!.replace(/\$\{\{[^}]*\}\}/g, "X"))
-      expect(() => execFileSync("bash", ["-n", file], { stdio: "pipe" }), step.name).not.toThrow()
+      // Actions renders ${{ }} expressions before bash ever sees the script. The script goes in on
+      // stdin, not as a file path: on Windows, `bash` may be WSL's, which can't read C:\ paths.
+      const script = step.run!.replace(/\$\{\{[^}]*\}\}/g, "X")
+      expect(() => execFileSync("bash", ["-n"], { input: script, stdio: "pipe" }), step.name).not.toThrow()
     }
   })
 })
